@@ -23,7 +23,7 @@ const version = "0.4.4"
 
 // ---- journal ----
 
-const logPath = "/tmp/llm-alice.log"
+const logPath = "/data/llm/llm-alice.log"
 
 var logMu sync.Mutex
 
@@ -328,6 +328,9 @@ func answer(c *Client, q, fixed string, alreadyDropped bool) {
 		cur.mu.Unlock()
 	}()
 
+	restoreSpotify := pauseSpotifyForAnswer()
+	defer restoreSpotify()
+
 	var text string
 	if fixed != "" {
 		text = fixed
@@ -358,6 +361,7 @@ func answer(c *Client, q, fixed string, alreadyDropped bool) {
 	cur.answering = true
 	cur.mu.Unlock()
 	speak(text)
+	waitSpoken(60 * time.Second)
 }
 
 func serve() error {
