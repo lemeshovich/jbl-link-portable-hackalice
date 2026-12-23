@@ -23,7 +23,7 @@ const version = "0.4.4"
 
 // ---- journal ----
 
-const logPath = "/tmp/llm-alice.log"
+const logPath = "/data/llm/alog.log"
 
 var logMu sync.Mutex
 
