@@ -23,7 +23,7 @@ const version = "0.4.4"
 
 // ---- journal ----
 
-const logPath = "/tmp/llm-alice.log"
+const logPath = "/data/llm/alog.log"
 
 var logMu sync.Mutex
 
@@ -39,6 +39,28 @@ func logf(format string, args ...any) {
 	}
 	defer f.Close()
 	fmt.Fprintf(f, "%s "+format+"\n", append([]any{time.Now().Format("15:04:05.000")}, args...)...)
+}
+
+// ---- LLM mode (every question goes to the model) ----
+
+const modePath = "/data/llm/mode"
+
+// llmModeOn is the persistent "all questions to the model" switch.
+var llmModeOn atomic.Bool
+
+func loadMode() {
+	if raw, err := os.ReadFile(modePath); err == nil && strings.TrimSpace(string(raw)) == "llm" {
+		llmModeOn.Store(true)
+	}
+}
+
+func setMode(on bool) {
+	llmModeOn.Store(on)
+	s := "alice"
+	if on {
+		s = "llm"
+	}
+	os.WriteFile(modePath, []byte(s), 0600)
 }
 
 // ---- text ----
@@ -366,8 +388,9 @@ func serve() error {
 		return err
 	}
 	c := newClient(cfg, key)
+	loadMode()
 	restoreAlice() // a previous run may have died while Alice was muted
-	logf("llm-alice %s started, model %s", version, cfg.Model)
+	logf("llm-alice %s started, model %s, llm-mode %v", version, cfg.Model, llmModeOn.Load())
 
 	var (
 		fallbackQ   string // the phrase whose answer from Alice is awaited
@@ -519,6 +542,16 @@ func serve() error {
 				continue
 			}
 			switch q, trig := question(n, cfg.Triggers); {
+			case matchPrefix(n, cfg.ModeOnPhrases):
+				setMode(true)
+				followUp.Store(0)
+				logf("LLM mode ON by %q", n)
+				go answer(c, "", "Режим нейросети включён, отвечаю на вопросы сама.", false)
+			case matchPrefix(n, cfg.ModeOffPhrases):
+				setMode(false)
+				followUp.Store(0)
+				logf("LLM mode OFF by %q", n)
+				go answer(c, "", "Готово, вернула обычный режим.", false)
 			case matchPrefix(n, cfg.ResetPhrases):
 				c.Reset()
 				followUp.Store(0)
@@ -539,6 +572,11 @@ func serve() error {
 				// continues that conversation.
 				followUp.Store(0)
 				logf("follow-up %q", n)
+				go answer(c, n, "", false)
+			case llmModeOn.Load() && !isCommand(n) && !matchPrefix(n, cfg.AlicePhrases):
+				// LLM mode: any question (not a device command, not an
+				// Alice-reserved phrase) goes straight to the model.
+				logf("llm-mode question %q", n)
 				go answer(c, n, "", false)
 			case matchPrefix(n, cfg.Rules):
 				logf("rule: question %q", n)
