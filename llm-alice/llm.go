@@ -58,6 +58,12 @@ type Config struct {
 	SearchURL      string   `json:"search_url"`
 	SearchTriggers []string `json:"search_triggers"`
 	SearchResults  int      `json:"search_results"`
+
+	// Mode switch. In LLM mode every question goes to the model without a
+	// per-question trigger; device commands and AlicePhrases still go to Alice.
+	// These phrases turn the mode on/off; the state is kept in modePath.
+	ModeOnPhrases  []string `json:"mode_on_phrases"`
+	ModeOffPhrases []string `json:"mode_off_phrases"`
 }
 
 func defaultConfig() Config {
@@ -116,6 +122,16 @@ func defaultConfig() Config {
 			"когда выйдет", "когда выход", "актуальн", "свеж", "в этом году",
 		},
 		SearchResults: 5,
+		ModeOnPhrases: []string{
+			"включи нейросеть", "включи нейросетку", "режим нейросети", "включи режим нейросети",
+			"перейди на нейросеть", "включи дипсик", "включи режим дипсик", "режим дипсик",
+			"включи режим нейросетки",
+		},
+		ModeOffPhrases: []string{
+			"выключи нейросеть", "выключи нейросетку", "обычный режим", "включи алису",
+			"верни алису", "режим алисы", "выключи дипсик", "выключи режим нейросети",
+			"отключи нейросеть",
+		},
 	}
 }
 
