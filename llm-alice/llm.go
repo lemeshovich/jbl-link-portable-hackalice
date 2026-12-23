@@ -51,6 +51,13 @@ type Config struct {
 	// word is often not recognised, so they cannot be told apart otherwise.
 	AlicePhrases []string       `json:"alice_phrases"`
 	ExtraParams  map[string]any `json:"extra_params"`
+
+	// Internet search. When SearchURL is set and /data/llm/search.key exists,
+	// questions matching SearchTriggers get fresh web results added as context
+	// before the model answers. Empty SearchURL keeps the upstream behaviour.
+	SearchURL      string   `json:"search_url"`
+	SearchTriggers []string `json:"search_triggers"`
+	SearchResults  int      `json:"search_results"`
 }
 
 func defaultConfig() Config {
@@ -101,6 +108,14 @@ func defaultConfig() Config {
 			"забудь наш разговор", "новая тема",
 		},
 		HistoryMinutes: 5,
+		// Search is off until SearchURL is set; these words only decide when to
+		// search once it is. Weather is left out: Alice handles it herself.
+		SearchTriggers: []string{
+			"новости", "последние", "сегодня", "сейчас", "курс", "цена",
+			"сколько стоит", "кто выиграл", "результат матча", "счет",
+			"когда выйдет", "когда выход", "актуальн", "свеж", "в этом году",
+		},
+		SearchResults: 5,
 	}
 }
 
@@ -129,9 +144,10 @@ type message struct {
 }
 
 type Client struct {
-	cfg  Config
-	key  string
-	http *http.Client
+	cfg       Config
+	key       string
+	searchKey string
+	http      *http.Client
 
 	mu       sync.Mutex
 	history  []message
@@ -153,7 +169,13 @@ func (c *Client) LastModel() string {
 }
 
 func newClient(cfg Config, key string) *Client {
-	return &Client{cfg: cfg, key: key, http: &http.Client{Timeout: time.Duration(cfg.TimeoutSeconds) * time.Second}}
+	// The search key is optional: without it search stays off.
+	searchKey := ""
+	if raw, err := os.ReadFile(searchKeyPath); err == nil {
+		searchKey = strings.TrimSpace(string(raw))
+	}
+	return &Client{cfg: cfg, key: key, searchKey: searchKey,
+		http: &http.Client{Timeout: time.Duration(cfg.TimeoutSeconds) * time.Second}}
 }
 
 // Ask sends the question with the recent conversation and returns the
@@ -163,9 +185,21 @@ func (c *Client) Ask(ctx context.Context, question string) (string, error) {
 	if time.Since(c.lastAt) > time.Duration(c.cfg.HistoryMinutes)*time.Minute {
 		c.history = nil
 	}
-	msgs := append([]message{{"system", c.cfg.SystemPrompt}}, c.history...)
-	msgs = append(msgs, message{"user", question})
+	history := append([]message(nil), c.history...)
 	c.mu.Unlock()
+
+	msgs := append([]message{{"system", c.cfg.SystemPrompt}}, history...)
+	// Fresh-fact questions get web results as extra context. Any search error
+	// is non-fatal: the model then answers without them.
+	if needsSearch(question, c.cfg.SearchTriggers) {
+		if block, err := c.search(ctx, question); err != nil {
+			logf("search failed, answering without it: %v", err)
+		} else if block != "" {
+			msgs = append(msgs, message{"system", searchPrefix + block})
+			logf("search context added (%d chars) for %q", len(block), question)
+		}
+	}
+	msgs = append(msgs, message{"user", question})
 
 	model := c.cfg.Model
 	var lastErr error
